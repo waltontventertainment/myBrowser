@@ -1,0 +1,6 @@
+{
+  "name": "CineDrive TV",
+  "description": "Smart Google TV web browser and high-speed downloader that saves files directly to connected external USB pendrives or internal storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

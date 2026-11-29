@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,11 +34,10 @@ import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +74,7 @@ import com.example.data.db.DownloadTaskEntity
 import com.example.data.prefs.UserPreferences
 import com.example.data.storage.UsbStorageManager
 import com.example.data.storage.UsbStorageVolume
+import com.example.ui.components.SiteFaviconLogo
 import com.example.ui.components.TvActionPill
 import com.example.ui.components.TvFocusCard
 import com.example.ui.components.TvStorageStatusPill
@@ -104,6 +107,8 @@ fun HomeScreen(
     onDeleteBookmark: (Long) -> Unit,
     onOpenAllDownloads: () -> Unit,
     onToggleLanguage: (AppLanguage) -> Unit,
+    onOpenSearchEnginePicker: () -> Unit,
+    onVoiceSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
@@ -221,12 +226,48 @@ fun HomeScreen(
                                 )
                             }
 
-                            // Search / Website Address Input
+                            // Search / Website Address Input with Search Engine Switcher & Voice Mic
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ObsidianBg.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable(onClick = onOpenSearchEnginePicker)
+                                        .testTag("home_search_engine_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SiteFaviconLogo(
+                                            urlOrDomain = preferences.searchEngine.domain,
+                                            title = preferences.searchEngine.label,
+                                            accentColor = AmberGold,
+                                            size = 28.dp
+                                        )
+                                        Text(
+                                            text = preferences.searchEngine.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = CrispPearl,
+                                            maxLines = 1
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.ExpandMore,
+                                            contentDescription = strings.searchEngineTitle,
+                                            tint = AmberGold,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
                                 OutlinedTextField(
                                     value = query,
                                     onValueChange = { query = it },
@@ -260,6 +301,26 @@ fun HomeScreen(
                                         .weight(1f)
                                         .testTag("home_url_input")
                                 )
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ObsidianBg.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, CyanWeb.copy(alpha = 0.5f)),
+                                    modifier = Modifier.size(54.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = onVoiceSearch,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("home_voice_search_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Mic,
+                                            contentDescription = strings.voiceSearchLabel,
+                                            tint = CyanWeb
+                                        )
+                                    }
+                                }
 
                                 Button(
                                     onClick = { onSearchOrOpenUrl(query) },
@@ -326,19 +387,12 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .background(accent.copy(alpha = 0.2f), RoundedCornerShape(11.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Public,
-                                            contentDescription = bookmark.title,
-                                            tint = accent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                    SiteFaviconLogo(
+                                        urlOrDomain = bookmark.url,
+                                        title = bookmark.title,
+                                        accentColor = accent,
+                                        size = 40.dp
+                                    )
                                     IconButton(
                                         onClick = { onDeleteBookmark(bookmark.id) },
                                         modifier = Modifier.size(28.dp)

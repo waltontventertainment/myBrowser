@@ -46,7 +46,14 @@ data class DriveFileItem(
     val sizeBytes: Long,
     val mimeType: String,
     val lastModified: Long,
-    val isDirectory: Boolean
+    val isDirectory: Boolean,
+    val subfolderLabel: String = ""
+)
+
+data class UsbWriteTestResult(
+    val success: Boolean,
+    val latencyMs: Long = 0L,
+    val errorReason: String? = null
 )
 
 sealed interface ResolvedDestination {
@@ -300,6 +307,84 @@ class UsbStorageManager(
         return ResolvedDestination.Unavailable("Selected USB pendrive is not connected or writable.")
     }
 
+    fun resolveCategorySubfolderName(mimeType: String, fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return when {
+            mimeType.startsWith("video/") || ext in setOf("mp4", "mkv", "avi", "mov", "webm") -> "Video"
+            mimeType.startsWith("audio/") || ext in setOf("mp3", "aac", "flac", "wav", "m4a") -> "Audio"
+            mimeType.contains("pdf") || ext in setOf("pdf", "doc", "docx", "txt", "epub", "xls", "xlsx") -> "Docs"
+            ext in setOf("apk", "zip", "rar", "7z", "tar", "gz") -> "Apps"
+            else -> "Files"
+        }
+    }
+
+    fun resolveTargetSafDir(rootDoc: DocumentFile, mimeType: String, fileName: String, autoSort: Boolean): DocumentFile {
+        if (!autoSort) return rootDoc
+        val subName = resolveCategorySubfolderName(mimeType, fileName)
+        val cinedriveDir = rootDoc.findFile("CineDrive")?.takeIf { it.isDirectory }
+            ?: rootDoc.createDirectory("CineDrive")
+            ?: return rootDoc
+        return cinedriveDir.findFile(subName)?.takeIf { it.isDirectory }
+            ?: cinedriveDir.createDirectory(subName)
+            ?: cinedriveDir
+    }
+
+    fun resolveTargetFileDir(rootDir: File, mimeType: String, fileName: String, autoSort: Boolean): File {
+        if (!autoSort) return rootDir
+        val subName = resolveCategorySubfolderName(mimeType, fileName)
+        val subDir = File(File(rootDir, "CineDrive"), subName)
+        if (!subDir.exists()) subDir.mkdirs()
+        return if (subDir.exists() && subDir.canWrite()) subDir else rootDir
+    }
+
+    suspend fun testActiveDestinationWritable(prefs: UserPreferences): UsbWriteTestResult =
+        withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
+            val strictPrefs = prefs.copy(fallbackToInternalIfUsbMissing = false)
+            when (val dest = resolveDestination(strictPrefs)) {
+                is ResolvedDestination.SafTree -> {
+                    val probeName = ".cinedrive_probe_${System.currentTimeMillis()}.tmp"
+                    val probe = dest.treeDoc.createFile("application/octet-stream", probeName)
+                        ?: return@withContext UsbWriteTestResult(false, errorReason = "Cannot create file in USB SAF folder")
+                    return@withContext runCatching {
+                        context.contentResolver.openOutputStream(probe.uri, "w")?.use { out ->
+                            out.write(ByteArray(256) { 0x42 })
+                            out.flush()
+                        } ?: error("Null output stream")
+                        val sizeOk = probe.length() >= 256L
+                        DocumentsContract.deleteDocument(context.contentResolver, probe.uri)
+                        if (sizeOk) {
+                            UsbWriteTestResult(true, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L))
+                        } else {
+                            UsbWriteTestResult(false, errorReason = "Zero-byte write verification failed")
+                        }
+                    }.getOrElse { e ->
+                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, probe.uri) }
+                        UsbWriteTestResult(false, errorReason = e.localizedMessage ?: "SAF write failed")
+                    }
+                }
+                is ResolvedDestination.FileDir -> {
+                    val probeFile = File(dest.dir, ".cinedrive_probe_${System.currentTimeMillis()}.tmp")
+                    return@withContext runCatching {
+                        probeFile.writeBytes(ByteArray(256) { 0x42 })
+                        val sizeOk = probeFile.length() >= 256L
+                        probeFile.delete()
+                        if (sizeOk) {
+                            UsbWriteTestResult(true, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L))
+                        } else {
+                            UsbWriteTestResult(false, errorReason = "Write verification failed")
+                        }
+                    }.getOrElse { e ->
+                        runCatching { probeFile.delete() }
+                        UsbWriteTestResult(false, errorReason = e.localizedMessage ?: "Directory write failed")
+                    }
+                }
+                is ResolvedDestination.Unavailable -> {
+                    UsbWriteTestResult(false, errorReason = dest.reason)
+                }
+            }
+        }
+
     fun isConfiguredUsbConnected(prefs: UserPreferences): Boolean {
         return when (prefs.activeStorageType) {
             StorageDestinationType.USB_SAF -> {
@@ -324,44 +409,71 @@ class UsbStorageManager(
         withContext(Dispatchers.IO) {
             when (val dest = resolveDestination(prefs)) {
                 is ResolvedDestination.SafTree -> {
-                    dest.treeDoc.listFiles()
-                        .filter { it.isFile && !it.name.isNullOrBlank() }
-                        .map { doc ->
-                            val name = doc.name ?: "file"
-                            DriveFileItem(
-                                id = doc.uri.toString(),
-                                name = name,
-                                uriString = doc.uri.toString(),
-                                isSafUri = true,
-                                sizeBytes = doc.length(),
-                                mimeType = doc.type ?: guessMimeType(name),
-                                lastModified = doc.lastModified(),
-                                isDirectory = doc.isDirectory
-                            )
+                    val collected = mutableListOf<DriveFileItem>()
+                    collectSafFiles(dest.treeDoc, "", collected)
+                    val cineDriveDir = dest.treeDoc.findFile("CineDrive")?.takeIf { it.isDirectory }
+                    if (cineDriveDir != null) {
+                        cineDriveDir.listFiles().filter { it.isDirectory }.forEach { sub ->
+                            collectSafFiles(sub, "CineDrive/${sub.name ?: ""}", collected)
                         }
-                        .sortedByDescending { it.lastModified }
+                    }
+                    collected.sortedByDescending { it.lastModified }
                 }
                 is ResolvedDestination.FileDir -> {
-                    dest.dir.listFiles()
-                        ?.filter { it.isFile }
-                        ?.map { file ->
-                            DriveFileItem(
-                                id = file.absolutePath,
-                                name = file.name,
-                                uriString = file.absolutePath,
-                                isSafUri = false,
-                                sizeBytes = file.length(),
-                                mimeType = guessMimeType(file.name),
-                                lastModified = file.lastModified(),
-                                isDirectory = false
-                            )
+                    val collected = mutableListOf<DriveFileItem>()
+                    collectLocalFiles(dest.dir, "", collected)
+                    val cineDriveDir = File(dest.dir, "CineDrive")
+                    if (cineDriveDir.exists() && cineDriveDir.isDirectory) {
+                        cineDriveDir.listFiles()?.filter { it.isDirectory }?.forEach { sub ->
+                            collectLocalFiles(sub, "CineDrive/${sub.name}", collected)
                         }
-                        ?.sortedByDescending { it.lastModified }
-                        .orEmpty()
+                    }
+                    collected.sortedByDescending { it.lastModified }
                 }
                 is ResolvedDestination.Unavailable -> emptyList()
             }
         }
+
+    private fun collectSafFiles(dir: DocumentFile, label: String, out: MutableList<DriveFileItem>) {
+        dir.listFiles()
+            .filter { it.isFile && !it.name.isNullOrBlank() && !it.name!!.startsWith(".cinedrive_probe_") }
+            .forEach { doc ->
+                val name = doc.name ?: "file"
+                out.add(
+                    DriveFileItem(
+                        id = doc.uri.toString(),
+                        name = name,
+                        uriString = doc.uri.toString(),
+                        isSafUri = true,
+                        sizeBytes = doc.length(),
+                        mimeType = doc.type ?: guessMimeType(name),
+                        lastModified = doc.lastModified(),
+                        isDirectory = false,
+                        subfolderLabel = label
+                    )
+                )
+            }
+    }
+
+    private fun collectLocalFiles(dir: File, label: String, out: MutableList<DriveFileItem>) {
+        dir.listFiles()
+            ?.filter { it.isFile && !it.name.startsWith(".cinedrive_probe_") }
+            ?.forEach { file ->
+                out.add(
+                    DriveFileItem(
+                        id = file.absolutePath,
+                        name = file.name,
+                        uriString = file.absolutePath,
+                        isSafUri = false,
+                        sizeBytes = file.length(),
+                        mimeType = guessMimeType(file.name),
+                        lastModified = file.lastModified(),
+                        isDirectory = false,
+                        subfolderLabel = label
+                    )
+                )
+            }
+    }
 
     suspend fun deleteDriveFile(item: DriveFileItem): Boolean = withContext(Dispatchers.IO) {
         runCatching {

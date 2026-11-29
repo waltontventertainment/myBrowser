@@ -301,8 +301,9 @@ private fun DriveFileRowCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = CrispPearl
                 )
+                val folderPrefix = if (item.subfolderLabel.isNotBlank()) "${item.subfolderLabel} • " else ""
                 Text(
-                    text = "${UsbStorageManager.formatBytes(item.sizeBytes)} • $dateLabel",
+                    text = "$folderPrefix${UsbStorageManager.formatBytes(item.sizeBytes)} • $dateLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSlate
                 )

@@ -10,7 +10,9 @@ data class BrowserTab(
     val isLoading: Boolean = false,
     val progress: Int = 0,
     val canGoBack: Boolean = false,
-    val canGoForward: Boolean = false
+    val canGoForward: Boolean = false,
+    val pageBlockedAds: Int = 0,
+    val pageBlockedPopups: Int = 0
 )
 
 data class PendingDownloadInfo(
@@ -19,4 +21,24 @@ data class PendingDownloadInfo(
     val mimeType: String,
     val contentLength: Long,
     val userAgent: String? = null
+)
+
+enum class BlockCategory {
+    AD,
+    TRACKER,
+    POPUP
+}
+
+data class BlockedRequestLog(
+    val id: String = UUID.randomUUID().toString(),
+    val host: String,
+    val url: String,
+    val category: BlockCategory,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class ContextLinkTarget(
+    val linkUrl: String? = null,
+    val mediaUrl: String? = null,
+    val label: String? = null
 )

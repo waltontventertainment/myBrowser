@@ -21,25 +21,38 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,11 +61,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.db.StorageDestinationType
+import com.example.data.prefs.AdBlockStrictness
+import com.example.data.prefs.RemoteNavMode
 import com.example.data.prefs.SearchEngine
 import com.example.data.prefs.UserAgentMode
 import com.example.data.prefs.UserPreferences
 import com.example.data.storage.UsbStorageManager
 import com.example.data.storage.UsbStorageVolume
+import com.example.data.storage.UsbWriteTestResult
+import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.TvActionPill
 import com.example.ui.components.TvFocusCard
 import com.example.ui.strings.AppLanguage
@@ -61,6 +78,7 @@ import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberGoldContainer
 import com.example.ui.theme.CharcoalGlass
 import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.CrispPearl
 import com.example.ui.theme.CyanWeb
 import com.example.ui.theme.EmeraldUsb
@@ -77,25 +95,45 @@ fun SettingsScreen(
     preferences: UserPreferences,
     storageVolumes: List<UsbStorageVolume>,
     isUsbConnected: Boolean,
+    usbWriteTestResult: UsbWriteTestResult?,
+    isTestingUsb: Boolean,
     strings: AppStrings,
     onRefreshDrives: () -> Unit,
+    onRunUsbWriteTest: () -> Unit,
     onPickSafFolder: (UsbStorageVolume?) -> Unit,
     onSelectAppUsbVolume: (UsbStorageVolume) -> Unit,
     onSelectInternalStorage: () -> Unit,
     onSetFallbackToInternal: (Boolean) -> Unit,
+    onSetAutoSortSubfolders: (Boolean) -> Unit,
     onSetSearchEngine: (SearchEngine) -> Unit,
     onSetUserAgent: (UserAgentMode) -> Unit,
-    onSetAdBlock: (Boolean) -> Unit,
+    onSetHomepageUrl: (String) -> Unit,
+    onSetDefaultPageZoom: (Int) -> Unit,
+    onSetForceDarkWeb: (Boolean) -> Unit,
+    onSetHttpsOnly: (Boolean) -> Unit,
+    onSetCookies: (Boolean) -> Unit,
+    onSetThirdPartyCookies: (Boolean) -> Unit,
+    onSetDoNotTrack: (Boolean) -> Unit,
+    onSetSafeBrowsing: (Boolean) -> Unit,
+    onSetAdBlockStrictness: (AdBlockStrictness) -> Unit,
+    onSetCosmeticFiltering: (Boolean) -> Unit,
+    onSetBlockPopups: (Boolean) -> Unit,
+    onRemoveWhitelistedDomain: (String) -> Unit,
     onSetJavascript: (Boolean) -> Unit,
-    onSetDefaultCursorMode: (Boolean) -> Unit,
+    onSetRemoteNavMode: (RemoteNavMode) -> Unit,
     onSetCursorSpeed: (Float) -> Unit,
+    onSetChannelKeysScroll: (Boolean) -> Unit,
+    onSetMediaKeysTabSwitch: (Boolean) -> Unit,
     onSetMaxConcurrentDownloads: (Int) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
-    onClearHistoryAndCache: () -> Unit,
+    onClearBrowsingData: (history: Boolean, cache: Boolean, cookies: Boolean, formData: Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
+
+    var showClearDataDialog by remember { mutableStateOf(false) }
+    var homepageDraft by remember(preferences.homepageUrl) { mutableStateOf(preferences.homepageUrl) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -116,7 +154,7 @@ fun SettingsScreen(
             }
         }
 
-        // PRIMARY SECTION: External USB Pendrive & Direct Save Destination
+        // 1. EXTERNAL USB PENDRIVE & DOWNLOAD LOCATION
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -168,18 +206,15 @@ fun SettingsScreen(
                         )
                     }
 
-                    // Active destination summary box
+                    // Active destination card + Test Write Access
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = CharcoalGlass,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isUsbConnected) EmeraldUsb else AmberGold
-                        )
+                        border = BorderStroke(1.dp, if (isUsbConnected) EmeraldUsb else AmberGold)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -226,10 +261,59 @@ fun SettingsScreen(
                                     Text(strings.pickSafFolderButton, fontWeight = FontWeight.Bold)
                                 }
                             }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TvActionPill(
+                                    label = strings.testUsbWriteButton,
+                                    icon = Icons.Filled.Speed,
+                                    accentColor = CyanWeb,
+                                    onClick = onRunUsbWriteTest,
+                                    modifier = Modifier.testTag("settings_test_usb_write_btn")
+                                )
+                                if (isTestingUsb) {
+                                    CircularProgressIndicator(
+                                        color = AmberGold,
+                                        modifier = Modifier.size(26.dp),
+                                        strokeWidth = 2.5.dp
+                                    )
+                                } else if (usbWriteTestResult != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (usbWriteTestResult.success) EmeraldUsbContainer else CoralAlertContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (usbWriteTestResult.success) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = if (usbWriteTestResult.success) EmeraldUsb else CoralAlert,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = if (usbWriteTestResult.success) {
+                                                    String.format(strings.usbWriteSuccessFormat, usbWriteTestResult.latencyMs)
+                                                } else {
+                                                    String.format(
+                                                        strings.usbWriteFailFormat,
+                                                        usbWriteTestResult.errorReason ?: "Error"
+                                                    )
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (usbWriteTestResult.success) EmeraldUsb else CoralAlert
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // Detected Drives List
                     Text(
                         text = strings.detectedDrivesTitle,
                         style = MaterialTheme.typography.titleMedium,
@@ -252,7 +336,13 @@ fun SettingsScreen(
                         )
                     }
 
-                    // Fallback toggle
+                    SettingsToggleRow(
+                        title = strings.autoSortSubfoldersTitle,
+                        description = strings.autoSortSubfoldersDesc,
+                        checked = preferences.autoSortUsbSubfolders,
+                        onCheckedChange = onSetAutoSortSubfolders
+                    )
+
                     SettingsToggleRow(
                         title = strings.fallbackToggleTitle,
                         description = strings.fallbackToggleDesc,
@@ -263,7 +353,7 @@ fun SettingsScreen(
             }
         }
 
-        // Browser & Privacy Section
+        // 2. CHROME-STYLE BROWSER & APPEARANCE
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -281,11 +371,7 @@ fun SettingsScreen(
                         color = CrispPearl
                     )
 
-                    Text(
-                        text = strings.searchEngineTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SoftSilver
-                    )
+                    Text(text = strings.searchEngineTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -299,11 +385,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text(
-                        text = strings.userAgentTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SoftSilver
-                    )
+                    Text(text = strings.userAgentTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -325,30 +407,219 @@ fun SettingsScreen(
                         )
                     }
 
+                    Text(text = strings.homepageTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = homepageDraft,
+                            onValueChange = { homepageDraft = it },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AmberGold,
+                                unfocusedBorderColor = HairlineBorder,
+                                focusedContainerColor = CharcoalGlass,
+                                unfocusedContainerColor = CharcoalGlass,
+                                focusedTextColor = CrispPearl,
+                                unfocusedTextColor = CrispPearl
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        TvActionPill(
+                            label = strings.saveAction,
+                            icon = Icons.Filled.Save,
+                            selected = true,
+                            onClick = { onSetHomepageUrl(homepageDraft) }
+                        )
+                    }
+
+                    Text(text = strings.pageZoomTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        listOf(75, 100, 115, 130, 150).forEach { zoom ->
+                            TvActionPill(
+                                label = "$zoom%",
+                                selected = preferences.defaultPageZoom == zoom,
+                                accentColor = CyanWeb,
+                                onClick = { onSetDefaultPageZoom(zoom) }
+                            )
+                        }
+                    }
+
                     SettingsToggleRow(
-                        title = strings.adBlockTitle,
-                        description = strings.adBlockDesc,
-                        checked = preferences.adBlockEnabled,
-                        onCheckedChange = onSetAdBlock
+                        title = strings.forceDarkWebTitle,
+                        description = strings.forceDarkWebDesc,
+                        checked = preferences.forceDarkWeb,
+                        onCheckedChange = onSetForceDarkWeb
                     )
+
                     SettingsToggleRow(
                         title = strings.jsTitle,
                         description = strings.jsDesc,
                         checked = preferences.javascriptEnabled,
                         onCheckedChange = onSetJavascript
                     )
+                }
+            }
+        }
+
+        // 3. CHROME PRIVACY & SECURITY
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, CyanWeb.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = CyanWeb)
+                        Text(
+                            text = strings.privacySectionTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = CrispPearl
+                        )
+                    }
+
+                    SettingsToggleRow(
+                        title = strings.httpsOnlyTitle,
+                        description = strings.httpsOnlyDesc,
+                        checked = preferences.httpsOnlyMode,
+                        onCheckedChange = onSetHttpsOnly
+                    )
+                    SettingsToggleRow(
+                        title = strings.cookiesTitle,
+                        description = strings.cookiesDesc,
+                        checked = preferences.cookiesEnabled,
+                        onCheckedChange = onSetCookies
+                    )
+                    SettingsToggleRow(
+                        title = strings.thirdPartyCookiesTitle,
+                        description = "",
+                        checked = preferences.thirdPartyCookiesEnabled,
+                        onCheckedChange = onSetThirdPartyCookies
+                    )
+                    SettingsToggleRow(
+                        title = strings.doNotTrackTitle,
+                        description = "",
+                        checked = preferences.doNotTrackEnabled,
+                        onCheckedChange = onSetDoNotTrack
+                    )
+                    SettingsToggleRow(
+                        title = strings.safeBrowsingTitle,
+                        description = "",
+                        checked = preferences.safeBrowsingEnabled,
+                        onCheckedChange = onSetSafeBrowsing
+                    )
 
                     TvActionPill(
                         label = strings.clearBrowserDataButton,
                         icon = Icons.Filled.DeleteSweep,
                         accentColor = CoralAlert,
-                        onClick = onClearHistoryAndCache
+                        onClick = { showClearDataDialog = true },
+                        modifier = Modifier.testTag("settings_clear_data_btn")
                     )
                 }
             }
         }
 
-        // TV Remote, Cursor, Download Engine & Language
+        // 4. ADVANCED 3-LAYER AD-BLOCK SHIELD
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = AmberGold)
+                        Text(
+                            text = strings.adBlockSectionTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = CrispPearl
+                        )
+                    }
+
+                    Text(text = strings.adBlockStrictnessTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TvActionPill(
+                            label = strings.strictnessOff,
+                            selected = preferences.adBlockStrictness == AdBlockStrictness.OFF,
+                            accentColor = CoralAlert,
+                            onClick = { onSetAdBlockStrictness(AdBlockStrictness.OFF) }
+                        )
+                        TvActionPill(
+                            label = strings.strictnessStandard,
+                            selected = preferences.adBlockStrictness == AdBlockStrictness.STANDARD,
+                            accentColor = EmeraldUsb,
+                            onClick = { onSetAdBlockStrictness(AdBlockStrictness.STANDARD) }
+                        )
+                        TvActionPill(
+                            label = strings.strictnessAggressive,
+                            selected = preferences.adBlockStrictness == AdBlockStrictness.AGGRESSIVE,
+                            accentColor = AmberGold,
+                            onClick = { onSetAdBlockStrictness(AdBlockStrictness.AGGRESSIVE) }
+                        )
+                    }
+
+                    SettingsToggleRow(
+                        title = strings.cosmeticFilterTitle,
+                        description = strings.cosmeticFilterDesc,
+                        checked = preferences.cosmeticFilteringEnabled,
+                        onCheckedChange = onSetCosmeticFiltering
+                    )
+                    SettingsToggleRow(
+                        title = strings.popupBlockerTitle,
+                        description = strings.popupBlockerDesc,
+                        checked = preferences.blockPopupsEnabled,
+                        onCheckedChange = onSetBlockPopups
+                    )
+
+                    if (preferences.whitelistedDomains.isNotEmpty()) {
+                        Text(
+                            text = strings.whitelistedSitesTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = SoftSilver
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            preferences.whitelistedDomains.forEach { domain ->
+                                TvActionPill(
+                                    label = domain,
+                                    icon = Icons.Filled.Close,
+                                    accentColor = AmberGold,
+                                    onClick = { onRemoveWhitelistedDomain(domain) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. PRO TV REMOTE, DOWNLOAD ENGINE & LANGUAGE
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -366,18 +637,31 @@ fun SettingsScreen(
                         color = CrispPearl
                     )
 
-                    SettingsToggleRow(
-                        title = strings.defaultCursorTitle,
-                        description = strings.defaultCursorDesc,
-                        checked = preferences.defaultCursorMode,
-                        onCheckedChange = onSetDefaultCursorMode
-                    )
+                    Text(text = strings.defaultRemoteModeTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TvActionPill(
+                            label = strings.remoteModeCursor,
+                            icon = Icons.Filled.Mouse,
+                            selected = preferences.remoteNavMode == RemoteNavMode.CURSOR,
+                            onClick = { onSetRemoteNavMode(RemoteNavMode.CURSOR) }
+                        )
+                        TvActionPill(
+                            label = strings.remoteModeScroll,
+                            selected = preferences.remoteNavMode == RemoteNavMode.FAST_SCROLL,
+                            accentColor = CyanWeb,
+                            onClick = { onSetRemoteNavMode(RemoteNavMode.FAST_SCROLL) }
+                        )
+                        TvActionPill(
+                            label = strings.remoteModeDpad,
+                            selected = preferences.remoteNavMode == RemoteNavMode.DPAD_FOCUS,
+                            onClick = { onSetRemoteNavMode(RemoteNavMode.DPAD_FOCUS) }
+                        )
+                    }
 
-                    Text(
-                        text = strings.cursorSpeedTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SoftSilver
-                    )
+                    Text(text = strings.cursorSpeedTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -402,11 +686,20 @@ fun SettingsScreen(
                         )
                     }
 
-                    Text(
-                        text = strings.concurrentDownloadsTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SoftSilver
+                    SettingsToggleRow(
+                        title = strings.channelScrollTitle,
+                        description = strings.channelScrollDesc,
+                        checked = preferences.channelKeysScrollEnabled,
+                        onCheckedChange = onSetChannelKeysScroll
                     )
+                    SettingsToggleRow(
+                        title = strings.mediaTabSwitchTitle,
+                        description = strings.mediaTabSwitchDesc,
+                        checked = preferences.mediaKeysSwitchTabsEnabled,
+                        onCheckedChange = onSetMediaKeysTabSwitch
+                    )
+
+                    Text(text = strings.concurrentDownloadsTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -421,11 +714,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text(
-                        text = strings.languageTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SoftSilver
-                    )
+                    Text(text = strings.languageTitle, style = MaterialTheme.typography.titleSmall, color = SoftSilver)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -443,6 +732,14 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showClearDataDialog) {
+        ClearBrowsingDataDialog(
+            strings = strings,
+            onClear = onClearBrowsingData,
+            onDismiss = { showClearDataDialog = false }
+        )
     }
 }
 
@@ -604,7 +901,9 @@ private fun SettingsToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
             Text(text = title, style = MaterialTheme.typography.titleSmall, color = CrispPearl)
-            Text(text = description, style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+            if (description.isNotBlank()) {
+                Text(text = description, style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+            }
         }
         Switch(
             checked = checked,

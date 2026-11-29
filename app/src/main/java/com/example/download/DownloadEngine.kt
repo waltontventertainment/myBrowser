@@ -255,7 +255,8 @@ class DownloadEngine(
                     val created = createOutputTarget(
                         destination = destination,
                         desiredName = headerFileName,
-                        mimeType = serverMime ?: task.mimeType
+                        mimeType = serverMime ?: task.mimeType,
+                        autoSort = prefs.autoSortUsbSubfolders
                     )
                     if (created == null) {
                         downloadDao.updateStatus(
@@ -373,17 +374,30 @@ class DownloadEngine(
     private fun createOutputTarget(
         destination: ResolvedDestination,
         desiredName: String,
-        mimeType: String
+        mimeType: String,
+        autoSort: Boolean
     ): Pair<String, String>? {
         return when (destination) {
             is ResolvedDestination.SafTree -> {
-                val uniqueName = makeUniqueSafName(destination.treeDoc, desiredName)
-                val doc = destination.treeDoc.createFile(mimeType, uniqueName) ?: return null
+                val targetDir = usbStorageManager.resolveTargetSafDir(
+                    destination.treeDoc,
+                    mimeType,
+                    desiredName,
+                    autoSort
+                )
+                val uniqueName = makeUniqueSafName(targetDir, desiredName)
+                val doc = targetDir.createFile(mimeType, uniqueName) ?: return null
                 doc.uri.toString() to (doc.name ?: uniqueName)
             }
             is ResolvedDestination.FileDir -> {
-                if (!destination.dir.exists()) destination.dir.mkdirs()
-                val uniqueFile = makeUniqueLocalFile(destination.dir, desiredName)
+                val targetDir = usbStorageManager.resolveTargetFileDir(
+                    destination.dir,
+                    mimeType,
+                    desiredName,
+                    autoSort
+                )
+                if (!targetDir.exists()) targetDir.mkdirs()
+                val uniqueFile = makeUniqueLocalFile(targetDir, desiredName)
                 uniqueFile.absolutePath to uniqueFile.name
             }
             is ResolvedDestination.Unavailable -> null

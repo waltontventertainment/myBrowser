@@ -1,13 +1,20 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,8 +30,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
@@ -44,10 +51,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -60,6 +70,8 @@ import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AddManualDownloadDialog
 import com.example.ui.components.AppDestination
 import com.example.ui.components.ConfirmDownloadDialog
+import com.example.ui.components.SearchEnginePickerDialog
+import com.example.ui.components.TvActionPill
 import com.example.ui.components.TvNavigationRail
 import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.DownloadsScreen
@@ -126,6 +138,8 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val storageVolumes by viewModel.storageVolumes.collectAsStateWithLifecycle()
     val isUsbConnected by viewModel.isUsbConnected.collectAsStateWithLifecycle()
+    val usbWriteTestResult by viewModel.usbWriteTestResult.collectAsStateWithLifecycle()
+    val isTestingUsb by viewModel.isTestingUsb.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val activeDownloadCount by viewModel.activeDownloadCount.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
@@ -135,16 +149,19 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
     val isScanningFiles by viewModel.isScanningFiles.collectAsStateWithLifecycle()
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val activeTabId by viewModel.activeTabId.collectAsStateWithLifecycle()
-    val cursorModeEnabled by viewModel.cursorModeEnabled.collectAsStateWithLifecycle()
+    val remoteNavMode by viewModel.remoteNavMode.collectAsStateWithLifecycle()
     val blockedAdsCount by viewModel.blockedAdsCount.collectAsStateWithLifecycle()
+    val blockedPopupsCount by viewModel.blockedPopupsCount.collectAsStateWithLifecycle()
+    val blockedEvents by viewModel.blockedEvents.collectAsStateWithLifecycle()
     val pendingDownload by viewModel.pendingDownload.collectAsStateWithLifecycle()
 
     val strings = remember(preferences.appLanguage) { stringsFor(preferences.appLanguage) }
 
     var showManualDownloadDialog by remember { mutableStateOf(false) }
+    var showSearchEngineDialog by remember { mutableStateOf(false) }
     var bookmarkDialogSeed by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var fullscreenVideoState by remember { mutableStateOf<Pair<View, WebChromeClient.CustomViewCallback>?>(null) }
 
-    // Request POST_NOTIFICATIONS on Android 13+ when needed
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
@@ -161,7 +178,6 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
         }
     }
 
-    // SAF Pendrive Folder Picker Launcher
     val safTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -209,6 +225,33 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
             popUpTo(AppDestination.HOME.route) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spokenQuery = matches?.firstOrNull()?.trim()
+            if (!spokenQuery.isNullOrBlank()) {
+                viewModel.openUrlInBrowser(spokenQuery)
+                navigateTo(AppDestination.BROWSER)
+            }
+        }
+    }
+
+    fun launchVoiceSearch() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, strings.voiceSearchLabel)
+        }
+        try {
+            voiceSearchLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.emitMessage(strings.voiceSearchUnavailableMsg)
+        } catch (_: Exception) {
+            viewModel.emitMessage(strings.voiceSearchUnavailableMsg)
         }
     }
 
@@ -262,7 +305,9 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
                                     onOpenAddBookmarkDialog = { bookmarkDialogSeed = "" to "https://" },
                                     onDeleteBookmark = viewModel::deleteBookmark,
                                     onOpenAllDownloads = { navigateTo(AppDestination.DOWNLOADS) },
-                                    onToggleLanguage = viewModel::setAppLanguage
+                                    onToggleLanguage = viewModel::setAppLanguage,
+                                    onOpenSearchEnginePicker = { showSearchEngineDialog = true },
+                                    onVoiceSearch = ::launchVoiceSearch
                                 )
                             }
 
@@ -271,18 +316,24 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
                                     tabs = tabs,
                                     activeTabId = activeTabId,
                                     preferences = preferences,
-                                    cursorModeEnabled = cursorModeEnabled,
+                                    remoteNavMode = remoteNavMode,
                                     blockedAdsCount = blockedAdsCount,
+                                    blockedPopupsCount = blockedPopupsCount,
+                                    blockedLogs = blockedEvents,
                                     bookmarks = bookmarks,
                                     history = history,
                                     webViewController = viewModel.webViewController,
                                     strings = strings,
                                     onNavigateUrl = { input -> viewModel.openUrlInBrowser(input) },
                                     onSelectTab = viewModel::selectTab,
-                                    onCreateTab = { incognito -> viewModel.createNewTab(incognito = incognito) },
+                                    onCreateTab = { url, incognito ->
+                                        viewModel.createNewTab(url = url, incognito = incognito)
+                                    },
                                     onCloseTab = viewModel::closeTab,
-                                    onToggleCursorMode = viewModel::toggleCursorMode,
-                                    onToggleAdBlock = { viewModel.setAdBlockEnabled(!preferences.adBlockEnabled) },
+                                    onCycleRemoteMode = viewModel::cycleRemoteNavMode,
+                                    onSelectRemoteMode = viewModel::setActiveRemoteNavMode,
+                                    onToggleWhitelistForUrl = viewModel::toggleWhitelistForUrl,
+                                    onToggleForceDarkWeb = { viewModel.setForceDarkWeb(!preferences.forceDarkWeb) },
                                     onCycleUserAgent = {
                                         val modes = UserAgentMode.entries
                                         val next = modes[(modes.indexOf(preferences.userAgentMode) + 1) % modes.size]
@@ -291,12 +342,34 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
                                     onOpenBookmarkDialog = { title, url ->
                                         bookmarkDialogSeed = title to url
                                     },
-                                    onClearHistory = viewModel::clearHistoryAndCache,
+                                    onClearHistory = {
+                                        viewModel.clearBrowsingData(
+                                            clearHistory = true,
+                                            clearCache = false,
+                                            clearCookies = false,
+                                            clearFormData = false
+                                        )
+                                    },
                                     onOpenDownloads = { navigateTo(AppDestination.DOWNLOADS) },
+                                    onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
+                                    onSwitchAdjacentTab = viewModel::switchAdjacentTab,
                                     onPageUpdated = viewModel::onPageUpdated,
                                     onVisitRecorded = viewModel::recordVisit,
-                                    onAdBlocked = viewModel::incrementBlockedAd,
+                                    onRequestBlocked = viewModel::recordBlockedRequest,
+                                    onPopupBlocked = viewModel::recordPopupBlocked,
                                     onDownloadRequested = viewModel::onDownloadIntercepted,
+                                    onDirectLinkDownload = { url, label ->
+                                        viewModel.promptDirectUrlDownload(url, label)
+                                    },
+                                    onOpenSearchEnginePicker = { showSearchEngineDialog = true },
+                                    onVoiceSearch = ::launchVoiceSearch,
+                                    onEnterFullscreenVideo = { view, callback ->
+                                        fullscreenVideoState = view to callback
+                                    },
+                                    onExitFullscreenVideo = {
+                                        fullscreenVideoState = null
+                                    },
+                                    onEmitMessage = viewModel::emitMessage,
                                     onBackToHome = { navigateTo(AppDestination.HOME) }
                                 )
                             }
@@ -345,28 +418,44 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
                                     preferences = preferences,
                                     storageVolumes = storageVolumes,
                                     isUsbConnected = isUsbConnected,
+                                    usbWriteTestResult = usbWriteTestResult,
+                                    isTestingUsb = isTestingUsb,
                                     strings = strings,
                                     onRefreshDrives = viewModel::refreshStorageAndFiles,
+                                    onRunUsbWriteTest = viewModel::runUsbWriteTest,
                                     onPickSafFolder = ::launchSafFolderPicker,
                                     onSelectAppUsbVolume = viewModel::onSelectAppUsbVolume,
                                     onSelectInternalStorage = viewModel::onSelectInternalStorage,
                                     onSetFallbackToInternal = viewModel::setFallbackToInternal,
+                                    onSetAutoSortSubfolders = viewModel::setAutoSortUsbSubfolders,
                                     onSetSearchEngine = viewModel::setSearchEngine,
                                     onSetUserAgent = viewModel::setUserAgentMode,
-                                    onSetAdBlock = viewModel::setAdBlockEnabled,
+                                    onSetHomepageUrl = viewModel::setHomepageUrl,
+                                    onSetDefaultPageZoom = viewModel::setDefaultPageZoom,
+                                    onSetForceDarkWeb = viewModel::setForceDarkWeb,
+                                    onSetHttpsOnly = viewModel::setHttpsOnlyMode,
+                                    onSetCookies = viewModel::setCookiesEnabled,
+                                    onSetThirdPartyCookies = viewModel::setThirdPartyCookiesEnabled,
+                                    onSetDoNotTrack = viewModel::setDoNotTrackEnabled,
+                                    onSetSafeBrowsing = viewModel::setSafeBrowsingEnabled,
+                                    onSetAdBlockStrictness = viewModel::setAdBlockStrictness,
+                                    onSetCosmeticFiltering = viewModel::setCosmeticFilteringEnabled,
+                                    onSetBlockPopups = viewModel::setBlockPopupsEnabled,
+                                    onRemoveWhitelistedDomain = viewModel::removeWhitelistedDomain,
                                     onSetJavascript = viewModel::setJavascriptEnabled,
-                                    onSetDefaultCursorMode = viewModel::setDefaultCursorMode,
+                                    onSetRemoteNavMode = viewModel::setDefaultRemoteNavMode,
                                     onSetCursorSpeed = viewModel::setCursorSpeed,
+                                    onSetChannelKeysScroll = viewModel::setChannelKeysScrollEnabled,
+                                    onSetMediaKeysTabSwitch = viewModel::setMediaKeysSwitchTabsEnabled,
                                     onSetMaxConcurrentDownloads = viewModel::setMaxConcurrentDownloads,
                                     onSetLanguage = viewModel::setAppLanguage,
-                                    onClearHistoryAndCache = viewModel::clearHistoryAndCache,
+                                    onClearBrowsingData = viewModel::clearBrowsingData,
                                     onBack = { navigateTo(AppDestination.HOME) }
                                 )
                             }
                         }
                     }
 
-                    // Compact Bottom Navigation Bar when opened on portrait phone/narrow screen
                     if (!useTvRail) {
                         NavigationBar(
                             containerColor = ObsidianSurface,
@@ -400,7 +489,6 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
         }
     }
 
-    // Intercepted WebView Download Confirmation Dialog
     val activePending = pendingDownload
     if (activePending != null) {
         ConfirmDownloadDialog(
@@ -443,5 +531,61 @@ private fun CineDriveRootScreen(viewModel: MainViewModel) {
                 viewModel.saveBookmark(title, url, isQuickDial)
             }
         )
+    }
+
+    if (showSearchEngineDialog) {
+        SearchEnginePickerDialog(
+            currentEngine = preferences.searchEngine,
+            strings = strings,
+            onSelect = { engine ->
+                viewModel.setSearchEngine(engine)
+                showSearchEngineDialog = false
+            },
+            onDismiss = { showSearchEngineDialog = false }
+        )
+    }
+
+    val activeFullscreen = fullscreenVideoState
+    if (activeFullscreen != null) {
+        BackHandler {
+            val (_, callback) = activeFullscreen
+            fullscreenVideoState = null
+            callback.onCustomViewHidden()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        val videoView = activeFullscreen.first
+                        (videoView.parent as? ViewGroup)?.removeView(videoView)
+                        addView(
+                            videoView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                }
+            )
+            TvActionPill(
+                label = strings.exitFullscreenLabel,
+                icon = Icons.Filled.Close,
+                accentColor = AmberGold,
+                onClick = {
+                    val (_, callback) = activeFullscreen
+                    fullscreenVideoState = null
+                    callback.onCustomViewHidden()
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(20.dp)
+            )
+        }
     }
 }
